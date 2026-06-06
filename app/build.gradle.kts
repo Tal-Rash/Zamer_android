@@ -11,7 +11,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "ru.depo.zamerykp"
+        applicationId = "ru.depo.zamerykp.restored"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
