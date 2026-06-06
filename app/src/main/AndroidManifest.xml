@@ -9,8 +9,8 @@
     <application
         android:name=".ZameryKpApp"
         android:allowBackup="false"
-        android:icon="@drawable/zamer_icon"
-        android:roundIcon="@drawable/zamer_icon"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="Помощник замеров КП"
         android:supportsRtl="true"
         android:theme="@style/Theme.ZameryKp">
