@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -109,6 +110,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,6 +149,8 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 
 private enum class RootTab(val title: String) {
     LOCOMOTIVES("Локо"),
@@ -2952,11 +2956,37 @@ private fun CompactNumberField(
 @Composable
 private fun ExportPreview(fileName: String, json: String) {
     if (json.isBlank()) return
+    val qrBitmap = remember(json) { runCatching { json.toQrBitmap() }.getOrNull() }
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(fileName.ifBlank { "zamery_kp.json" }, style = MaterialTheme.typography.titleMedium)
+            if (qrBitmap != null) {
+                Image(
+                    bitmap = qrBitmap.asImageBitmap(),
+                    contentDescription = "QR код экспорта",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .aspectRatio(1f)
+                        .align(Alignment.CenterHorizontally),
+                    contentScale = ContentScale.Fit
+                )
+            }
             Text(json.take(2500), style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+private fun String.toQrBitmap(size: Int = 768): Bitmap {
+    val matrix = QRCodeWriter().encode(this, BarcodeFormat.QR_CODE, size, size)
+    val pixels = IntArray(size * size)
+    for (y in 0 until size) {
+        for (x in 0 until size) {
+            pixels[y * size + x] = if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        }
+    }
+    return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also {
+        it.setPixels(pixels, 0, size, 0, 0, size, size)
     }
 }
 
