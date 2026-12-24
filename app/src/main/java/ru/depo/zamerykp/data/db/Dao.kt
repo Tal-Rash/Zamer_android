@@ -13,10 +13,10 @@ import ru.depo.zamerykp.domain.WheelSide
 
 @Dao
 interface LocomotiveDao {
-    @Query("SELECT * FROM locomotives ORDER BY id")
+    @Query("SELECT * FROM locomotives ORDER BY sortOrder, series, number, id")
     suspend fun getAll(): List<LocomotiveEntity>
 
-    @Query("SELECT * FROM locomotives ORDER BY series, number")
+    @Query("SELECT * FROM locomotives WHERE deletedAt = 0 ORDER BY sortOrder, series, number, id")
     fun observeAll(): Flow<List<LocomotiveEntity>>
 
     @Query("SELECT * FROM locomotives WHERE id = :id")
@@ -31,6 +31,9 @@ interface LocomotiveDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: LocomotiveEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<LocomotiveEntity>)
+
     @Query(
         """
         UPDATE locomotives
@@ -40,7 +43,9 @@ interface LocomotiveDao {
             comment = :comment,
             createdOnPhone = :createdOnPhone,
             createdAt = :createdAt,
-            updatedAt = :updatedAt
+            updatedAt = :updatedAt,
+            deletedAt = :deletedAt,
+            sortOrder = :sortOrder
         WHERE id = :id
         """
     )
@@ -53,10 +58,22 @@ interface LocomotiveDao {
         createdOnPhone: Boolean,
         createdAt: Long,
         updatedAt: Long,
+        deletedAt: Long,
+        sortOrder: Long,
     )
 
-    @Query("DELETE FROM locomotives WHERE id = :id")
-    suspend fun delete(id: Long)
+    @Query("SELECT COALESCE(MAX(sortOrder), 0) FROM locomotives")
+    suspend fun getMaxSortOrder(): Long
+
+    @Query(
+        """
+        UPDATE locomotives
+        SET deletedAt = :deletedAt,
+            updatedAt = :updatedAt
+        WHERE id = :id
+        """
+    )
+    suspend fun delete(id: Long, deletedAt: Long, updatedAt: Long)
 
     @Query(
         """
@@ -179,6 +196,7 @@ interface MeasurementDao {
         INNER JOIN locomotives l ON l.id = s.locomotiveId
         WHERE s.source = 'PHONE'
           AND s.sentStatus != 'EXPORTED'
+          AND s.status = 'DRAFT'
         ORDER BY s.updatedAt DESC
         """
     )
@@ -197,6 +215,8 @@ interface MeasurementDao {
         INNER JOIN locomotives l ON l.id = s.locomotiveId
         WHERE s.source = 'PHONE'
           AND s.sentStatus != 'EXPORTED'
+          AND s.status = 'DRAFT'
+
         ORDER BY s.updatedAt DESC
         """
     )
@@ -204,10 +224,30 @@ interface MeasurementDao {
 
     @Query(
         """
+        SELECT s.id AS measurementId,
+               s.measurementDate,
+               s.repairType,
+               s.status AS status,
+               s.sentStatus AS sentStatus,
+               l.series AS series,
+               l.number AS number
+        FROM measurement_sessions s
+        INNER JOIN locomotives l ON l.id = s.locomotiveId
+        WHERE s.source = 'PHONE'
+          AND s.status = 'FINISHED'
+          AND s.sentStatus != 'SENT'
+        ORDER BY s.updatedAt DESC
+        """
+    )
+    suspend fun getSyncableMeasurements(): List<PendingMeasurementRow>
+
+    @Query(
+        """
         SELECT COUNT(*)
         FROM measurement_sessions
         WHERE source = 'PHONE'
           AND sentStatus != 'EXPORTED'
+          AND status = 'DRAFT'
         """
     )
     suspend fun countPendingMeasurements(): Int
@@ -227,8 +267,14 @@ interface MeasurementDao {
     @Query("UPDATE measurement_sessions SET sentStatus = :sentStatus, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateSentStatus(id: String, sentStatus: SentStatus, updatedAt: Long)
 
+    @Query("UPDATE measurement_sessions SET sentStatus = :sentStatus, lastSyncedAt = :lastSyncedAt, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateSentStatusWithSyncTime(id: String, sentStatus: SentStatus, lastSyncedAt: Long, updatedAt: Long)
+
     @Query("DELETE FROM measurement_sessions WHERE id = :id")
     suspend fun deleteSession(id: String)
+
+    @Query("DELETE FROM measurement_sessions WHERE source = 'PHONE' AND status = 'FINISHED' AND sentStatus = 'SENT' AND locomotiveId = :locomotiveId AND measurementDate = :measurementDate AND repairType = :repairType")
+    suspend fun deleteDuplicateLocalSessions(locomotiveId: Long, measurementDate: String, repairType: String)
 
     @Query("DELETE FROM measurement_sessions WHERE archivePayload = 1")
     suspend fun deleteImportedArchiveSessions()
@@ -253,4 +299,22 @@ interface SettingsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: AppSettingsEntity)
+}
+
+@Dao
+interface ManualRepairDateDao {
+    @Query("SELECT * FROM manual_repair_dates WHERE deletedAt IS NULL")
+    suspend fun getAllActive(): List<ManualRepairDateEntity>
+
+    @Query("SELECT * FROM manual_repair_dates")
+    suspend fun getAll(): List<ManualRepairDateEntity>
+
+    @Query("SELECT * FROM manual_repair_dates WHERE locomotiveId = :locomotiveId AND deletedAt IS NULL")
+    fun observeForLocomotive(locomotiveId: Long): Flow<List<ManualRepairDateEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ManualRepairDateEntity)
+
+    @Query("DELETE FROM manual_repair_dates")
+    suspend fun deleteAll()
 }

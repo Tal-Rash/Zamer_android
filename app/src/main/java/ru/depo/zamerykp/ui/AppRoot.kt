@@ -116,10 +116,12 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -127,12 +129,16 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.shape.CircleShape
 import kotlinx.coroutines.launch
 import ru.depo.zamerykp.data.db.LocomotiveEntity
+import ru.depo.zamerykp.data.repository.LocomotiveServerInfo
 import ru.depo.zamerykp.R
 import ru.depo.zamerykp.domain.ArchiveItem
+import ru.depo.zamerykp.domain.RepairDateItem
 import ru.depo.zamerykp.data.db.WheelPairProfileEntity
 import ru.depo.zamerykp.data.db.WheelSideMeasurementEntity
 import ru.depo.zamerykp.ui.ImportPayloadKind
 import ru.depo.zamerykp.domain.MeasurementExportDto
+import ru.depo.zamerykp.domain.MeasurementStatus
+import ru.depo.zamerykp.domain.SentStatus
 import ru.depo.zamerykp.domain.VoiceCommand
 import ru.depo.zamerykp.domain.WheelSide
 import ru.depo.zamerykp.share.ShareManager
@@ -151,6 +157,9 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+
+private val AppAccentBlue = Color(0xFF276EF1)
+private val AppAccentBlueSoft = Color(0x1A276EF1)
 
 private enum class RootTab(val title: String) {
     LOCOMOTIVES("Локо"),
@@ -336,8 +345,10 @@ private fun LocomotivesScreen(
     val selectedId = measurementState.selectedLocomotiveId
     val profiles by viewModel.activeProfiles.collectAsState()
     val archive by viewModel.archive.collectAsState()
+    val settings by viewModel.settings.collectAsState()
+    val repairDates by viewModel.repairDates.collectAsState()
     val selectedLocomotive = locomotives.firstOrNull { it.id == selectedId }
-    val sortedLocomotives = locomotives.sortedWith(compareBy<LocomotiveEntity>({ it.series.seriesRank() }, { it.series.normalizeSeriesUi() }, { it.number.numberRank() }, { it.number }))
+    val sortedLocomotives = locomotives.sortedBy { it.sortOrder }
     var series by remember { mutableStateOf("") }
     var number by remember { mutableStateOf("") }
     var count by remember { mutableStateOf("8") }
@@ -346,6 +357,13 @@ private fun LocomotivesScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var detailLocomotiveId by remember { mutableStateOf<Long?>(null) }
     var showKpDialog by remember { mutableStateOf(false) }
+    var showInformationDialog by remember { mutableStateOf(false) }
+    var locomotiveInfo by remember { mutableStateOf<LocomotiveServerInfo?>(null) }
+    var locomotiveInfoLoading by remember { mutableStateOf(false) }
+    var locomotiveInfoError by remember { mutableStateOf<String?>(null) }
+    var showLastMeasurementDialog by remember { mutableStateOf(false) }
+    var lastMeasurementDto by remember { mutableStateOf<MeasurementExportDto?>(null) }
+    val scope = rememberCoroutineScope()
 
     val detailLocomotive = sortedLocomotives.firstOrNull { it.id == detailLocomotiveId }
     val detailIndex = sortedLocomotives.indexOfFirst { it.id == detailLocomotiveId }
@@ -353,14 +371,9 @@ private fun LocomotivesScreen(
         archive.filter { it.locomotiveTitle == "${locomotive.series} ${locomotive.number}" }
     }.orEmpty()
     val latestArchive = locomotiveArchive.maxByOrNull { it.measurementDate.toIsoDateMillis() ?: Long.MIN_VALUE }
-    val repairDates = linkedMapOf(
-        "ТО-3" to locomotiveArchive.firstRepairDate("ТО-3"),
-        "ТР-1" to locomotiveArchive.firstRepairDate("ТР-1"),
-        "ТР-2" to locomotiveArchive.firstRepairDate("ТР-2"),
-        "ТР-3" to locomotiveArchive.firstRepairDate("ТР-3"),
-        "СР" to locomotiveArchive.firstRepairDate("СР"),
-        "КР" to locomotiveArchive.firstRepairDate("КР"),
-    )
+    LaunchedEffect(detailLocomotiveId, archive, settings.syncServerUrl, settings.syncPassword) {
+        viewModel.refreshRepairDates(detailLocomotiveId)
+    }
     BackHandler(enabled = showKpDialog) {
         showKpDialog = false
     }
@@ -439,9 +452,31 @@ private fun LocomotivesScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center
                             )
+                            val hasDraft = measurementState.activeSessionId != null && measurementState.selectedLocomotiveId == locomotive.id
                             Text(
-                                text = latestArchive?.measurementDate?.displayDate() ?: "Нет замера",
+                                text = when {
+                                    hasDraft -> "Черновик"
+                                    latestArchive != null -> {
+                                        when (latestArchive.sentStatus) {
+                                            SentStatus.SENT -> "Синхронизирован"
+                                            SentStatus.EXPORTED -> "Экспортирован"
+                                            SentStatus.NOT_SENT -> "Готов"
+                                        }
+                                    }
+                                    else -> "Нет замера"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
+                                color = when {
+                                    hasDraft -> Color(0xFF7A7A7A)
+                                    latestArchive != null -> {
+                                        when (latestArchive.sentStatus) {
+                                            SentStatus.SENT -> Color(0xFF2E7D32)
+                                            SentStatus.EXPORTED -> AppAccentBlue
+                                            SentStatus.NOT_SENT -> Color(0xFFB26A00)
+                                        }
+                                    }
+                                    else -> Color(0xFF7A7A7A)
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center
                             )
@@ -500,19 +535,40 @@ private fun LocomotivesScreen(
                         viewModel.selectLocomotive(detailLocomotive.id)
                         openMeasurement()
                     },
-                    onOpenWheelPairs = { showKpDialog = true },
-                    onStartMeasurement = {
-                        viewModel.selectLocomotive(detailLocomotive.id)
-                        viewModel.startNewMeasurement()
-                        openMeasurement()
-                    },
-                    onOpenVoiceMeasurement = {
-                        viewModel.selectLocomotive(detailLocomotive.id)
-                        if (measurementState.activeSessionId == null || measurementState.selectedLocomotiveId != detailLocomotive.id) {
-                            viewModel.startNewMeasurement()
+                    onOpenInformation = {
+                        showInformationDialog = true
+                        locomotiveInfo = null
+                        locomotiveInfoError = null
+                        locomotiveInfoLoading = true
+                        scope.launch {
+                            viewModel.loadLocomotiveInfo(detailLocomotive.id)
+                                .onSuccess { info ->
+                                    locomotiveInfo = info
+                                    if (info == null) {
+                                        locomotiveInfoError = "Локомотив не найден в справочнике сервера."
+                                    }
+                                }
+                                .onFailure { error ->
+                                    locomotiveInfoError = error.message ?: "Не удалось загрузить информацию."
+                                }
+                            locomotiveInfoLoading = false
                         }
-                        openMeasurement()
                     },
+                    onOpenWheelPairs = { showKpDialog = true },
+                    onOpenLastMeasurement = {
+                        // Загружаем DTO последнего замера и открываем диалог
+                        scope.launch {
+                            lastMeasurementDto = null
+                            showLastMeasurementDialog = true
+                            latestArchive?.let { archive ->
+                                lastMeasurementDto = runCatching {
+                                    viewModel.buildArchiveMeasurement(archive.measurementId)
+                                }.getOrNull()
+                            }
+                        }
+                    },
+                    onStartMeasurement = { },
+                    onOpenVoiceMeasurement = { },
                     onDelete = { showDeleteDialog = true }
                 )
             }
@@ -587,6 +643,90 @@ private fun LocomotivesScreen(
         )
     }
 
+    if (showInformationDialog && detailLocomotive != null) {
+        AlertDialog(
+            onDismissRequest = { showInformationDialog = false },
+            shape = MaterialTheme.shapes.medium,
+            title = { Text("Информация") },
+            text = {
+                when {
+                    locomotiveInfoLoading -> Text("Загрузка со справочника сервера...")
+                    locomotiveInfoError != null -> Text(
+                        locomotiveInfoError.orEmpty(),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Инв. №: ${locomotiveInfo?.inventoryNumber?.ifBlank { "—" } ?: "—"}")
+                        Text("Восьмизначный номер: ${locomotiveInfo?.eightDigitNumber?.ifBlank { "—" } ?: "—"}")
+                        Text("Год постройки: ${locomotiveInfo?.manufactureYear?.ifBlank { "—" } ?: "—"}")
+                        Text("Срок службы: ${locomotiveInfo?.serviceLife?.ifBlank { "—" } ?: "—"}")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showInformationDialog = false }) {
+                    Text("Закрыть")
+                }
+            }
+        )
+    }
+
+    // Диалог последнего замера (таблица в стиле архива)
+    if (showLastMeasurementDialog) {
+        Dialog(onDismissRequest = { showLastMeasurementDialog = false }) {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val dto = lastMeasurementDto
+                    if (dto == null) {
+                        Text(
+                            text = "Загрузка...",
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        // Заголовок
+                        Text(
+                            text = "${dto.locomotive.series} ${dto.locomotive.number} • ${dto.measurementDate.displayDate()} • ${dto.repairType.displayRepairType()}",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            maxLines = 2
+                        )
+                        // Таблица с данными КП
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val columnWidth = maxWidth / 11f
+                            Column {
+                                MeasurementArchiveGridHeader(columnWidth)
+                                dto.wheelPairs.forEach { pair ->
+                                    TableRow(pair, columnWidth)
+                                }
+                            }
+                        }
+                    }
+                    // Кнопка закрытия
+                    TextButton(
+                        onClick = { showLastMeasurementDialog = false },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Закрыть")
+                    }
+                }
+            }
+        }
+    }
+
     if (selectedLocomotive != null && showKpDialog) {
         AlertDialog(
             onDismissRequest = { showKpDialog = false },
@@ -629,12 +769,14 @@ private fun LocomotiveDetailScreen(
     locomotive: LocomotiveEntity,
     profiles: List<WheelPairProfileEntity>,
     latestArchive: ru.depo.zamerykp.domain.ArchiveItem?,
-    repairDates: Map<String, String?>,
+    repairDates: List<RepairDateItem>,
     hasActiveDraft: Boolean,
     currentDraftFilledPairs: Int,
     onBack: () -> Unit,
     onResumeDraft: () -> Unit,
+    onOpenInformation: () -> Unit,
     onOpenWheelPairs: () -> Unit,
+    onOpenLastMeasurement: (() -> Unit)? = null,
     onStartMeasurement: () -> Unit,
     onOpenVoiceMeasurement: () -> Unit,
     onDelete: () -> Unit,
@@ -648,13 +790,38 @@ private fun LocomotiveDetailScreen(
         else -> 0
     }.coerceIn(0, totalPairs)
     val statusText = when {
-        hasActiveDraft -> "Замер не завершен"
-        latestArchive != null -> "Последний замер сохранен"
+        hasActiveDraft -> "Черновик"
+        latestArchive != null -> {
+            when (latestArchive.sentStatus) {
+                SentStatus.SENT -> "Синхронизирован"
+                SentStatus.EXPORTED -> "Экспортирован"
+                SentStatus.NOT_SENT -> "Готов"
+            }
+        }
         else -> "Нет замеров"
     }
-    val isFull = filledPairs == totalPairs
-    val statusColor = if (isFull) Color(0xFFDFF3E0) else Color(0xFFFFE8C8)
-    val statusContentColor = if (isFull) Color(0xFF2E7D32) else Color(0xFFB26A00)
+    val statusColor = when {
+        hasActiveDraft -> Color(0xFFF0F0F0)
+        latestArchive != null -> {
+            when (latestArchive.sentStatus) {
+                SentStatus.SENT -> Color(0xFFDFF3E0)
+                SentStatus.EXPORTED -> AppAccentBlueSoft
+                SentStatus.NOT_SENT -> Color(0xFFFFE8C8)
+            }
+        }
+        else -> Color(0xFFF5F5F5)
+    }
+    val statusContentColor = when {
+        hasActiveDraft -> Color(0xFF7A7A7A)
+        latestArchive != null -> {
+            when (latestArchive.sentStatus) {
+                SentStatus.SENT -> Color(0xFF2E7D32)
+                SentStatus.EXPORTED -> AppAccentBlue
+                SentStatus.NOT_SENT -> Color(0xFFB26A00)
+            }
+        }
+        else -> Color(0xFF7A7A7A)
+    }
     val progressText = "$filledPairs / $totalPairs"
 
     LazyColumn(
@@ -685,13 +852,26 @@ private fun LocomotiveDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.Center
                     )
-                    repairDates.entries.forEachIndexed { index, (repair, date) ->
+                    repairDates.forEachIndexed { index, repairDate ->
                         Row(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
                         ) {
-                            Text(repair)
-                            Text(date ?: "-")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(repairDate.repairType)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (!repairDate.sourceLabel.isNullOrBlank()) {
+                                    Text(
+                                        repairDate.sourceLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 6.dp)
+                                    )
+                                }
+                                Text(repairDate.date ?: "-")
+                            }
                         }
                         if (index != repairDates.size - 1) {
                             Divider(
@@ -728,16 +908,18 @@ private fun LocomotiveDetailScreen(
                             .height(42.dp)
                             .background(MaterialTheme.colorScheme.outlineVariant)
                     )
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    OutlinedButton(
+                        modifier = Modifier
+                            .weight(1f)
+                            .align(androidx.compose.ui.Alignment.CenterVertically)
+                            .height(46.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        onClick = onOpenInformation
                     ) {
-                        Icon(Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Экспорт в базу", style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
-                            Text(if (hasActiveDraft) "Да" else "Нет", style = MaterialTheme.typography.titleMedium)
-                        }
+                        Icon(Icons.Default.Info, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Информация", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -747,8 +929,9 @@ private fun LocomotiveDetailScreen(
             Card(
                 shape = MaterialTheme.shapes.medium,
                 onClick = {
-                    if (hasActiveDraft) {
-                        onResumeDraft()
+                    when {
+                        hasActiveDraft -> onResumeDraft()
+                        latestArchive != null -> onOpenLastMeasurement?.invoke()
                     }
                 },
                 colors = CardDefaults.cardColors(
@@ -760,6 +943,16 @@ private fun LocomotiveDetailScreen(
                     Text("Заполнено колесных пар", style = MaterialTheme.typography.titleSmall, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                     Text(progressText, style = MaterialTheme.typography.titleLarge, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                     Text(statusText, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    // Подсказка о кликабельности
+                    if (!hasActiveDraft && latestArchive != null) {
+                        Text(
+                            "Нажмите для просмотра",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            color = statusContentColor.copy(alpha = 0.6f)
+                        )
+                    }
                 }
             }
         }
@@ -805,7 +998,7 @@ private fun LocomotiveDetailScreen(
                     modifier = Modifier.weight(1f).height(46.dp),
                     shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    onClick = { latestArchive?.let { viewModel.requestExportShare(it.measurementId) } }
+                    onClick = { }
                 ) {
                     Icon(Icons.Default.Share, contentDescription = null)
                     Spacer(Modifier.width(2.dp))
@@ -1078,7 +1271,7 @@ private fun MeasurementScreen(viewModel: AppViewModel, padding: PaddingValues, s
                 modifier = Modifier.widthIn(min = 360.dp)
             ) {
                 val filteredLocomotives = remember(selectedSeriesChoice, locomotives) {
-                    locomotives.sortedWith(compareBy<LocomotiveEntity>({ it.series.seriesRank() }, { it.series.normalizeSeriesUi() }, { it.number.numberRank() }, { it.number }))
+                    locomotives.sortedBy { it.sortOrder }
                         .filter { locomotive ->
                             val seriesKey = locomotive.series.seriesKey()
                             when (selectedSeriesChoice) {
@@ -1353,7 +1546,7 @@ private fun MeasurementTopCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "$measurementDate  $repairType",
+                    text = "$measurementDate  ${repairType.displayRepairType()}",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = MaterialTheme.typography.titleMedium.fontSize * 0.8f
                     ),
@@ -1627,16 +1820,28 @@ private fun MeasurementEditor(
                 Spacer(Modifier.width(10.dp))
                 Text(if (voiceActive) "Стоп" else "Голос")
             }
-            OutlinedButton(
-                modifier = Modifier.weight(1f).height(50.dp),
-                shape = MaterialTheme.shapes.medium,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                onClick = onOpenExchange
-            ) {
-                Icon(Icons.Default.Share, contentDescription = null)
-                Spacer(Modifier.width(10.dp))
-                Text("Экспорт")
+            val completedPairsCount = (1..totalWheelPairs).count { num ->
+                val l = state.sides.firstOrNull { it.wheelPairNumber == num && it.side == WheelSide.LEFT }
+                val r = state.sides.firstOrNull { it.wheelPairNumber == num && it.side == WheelSide.RIGHT }
+                l?.flangeThickness != null && l.flangeWear != null && l.flangeSteepness != null && l.bandageThickness != null &&
+                r?.flangeThickness != null && r.flangeWear != null && r.flangeSteepness != null && r.bandageThickness != null
+            }
+            val isAllFilled = completedPairsCount == totalWheelPairs
+
+            if (state.activeSessionStatus == MeasurementStatus.DRAFT) {
+                Button(
+                    modifier = Modifier.weight(1f).height(50.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    enabled = isAllFilled,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    onClick = { viewModel.finishMeasurement(state.activeSessionId ?: "") }
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isAllFilled) "Завершить" else "В процессе", maxLines = 1, softWrap = false)
+                }
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
             }
         }
 
@@ -1814,7 +2019,7 @@ private fun ArchiveLocomotivesScreen(
 ) {
     val locomotives by viewModel.locomotives.collectAsState()
     val archive by viewModel.archive.collectAsState()
-    val sortedLocomotives = locomotives.sortedWith(compareBy<LocomotiveEntity>({ it.series.seriesRank() }, { it.series.normalizeSeriesUi() }, { it.number.numberRank() }, { it.number }))
+    val sortedLocomotives = locomotives.sortedBy { it.sortOrder }
     var detailLocomotiveId by rememberSaveable { mutableStateOf<Long?>(null) }
     var detailMeasurements by remember { mutableStateOf<List<ArchiveMeasurementEntry>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
@@ -1897,11 +2102,36 @@ private fun ArchiveLocomotivesScreen(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = latest?.measurementDate?.displayDate() ?: "Нет замера",
+                                text = latest?.measurementDate?.displayDate() ?: " ",
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center
                             )
+                            if (latest != null) {
+                                Text(
+                                    text = when (latest.sentStatus) {
+                                        SentStatus.SENT -> "Синхронизирован"
+                                        SentStatus.EXPORTED -> "Экспортирован"
+                                        SentStatus.NOT_SENT -> "Готов"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = when (latest.sentStatus) {
+                                        SentStatus.SENT -> Color(0xFF2E7D32)
+                                        SentStatus.EXPORTED -> AppAccentBlue
+                                        SentStatus.NOT_SENT -> Color(0xFFB26A00)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center
+                                )
+                            } else {
+                                Text(
+                                    text = "Нет замера",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
@@ -2047,13 +2277,38 @@ private fun ArchiveMeasurementTablesScreen(
                             }
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "${dto.measurementDate.displayDate()} • ${dto.repairType} • ${dto.locomotive.series} ${dto.locomotive.number}",
+                            text = "${dto.measurementDate.displayDate()} • ${dto.repairType.displayRepairType()} • ${dto.locomotive.series} ${dto.locomotive.number}",
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 1,
                                 softWrap = false,
                                 textAlign = TextAlign.Center
                             )
+                            Card(
+                                shape = MaterialTheme.shapes.small,
+                                colors = CardDefaults.cardColors(
+                                    containerColor = when (entry.item.sentStatus) {
+                                        SentStatus.SENT -> Color(0xFFDFF3E0)
+                                        SentStatus.EXPORTED -> AppAccentBlueSoft
+                                        SentStatus.NOT_SENT -> Color(0xFFFFE8C8)
+                                    },
+                                    contentColor = when (entry.item.sentStatus) {
+                                        SentStatus.SENT -> Color(0xFF2E7D32)
+                                        SentStatus.EXPORTED -> AppAccentBlue
+                                        SentStatus.NOT_SENT -> Color(0xFFB26A00)
+                                    }
+                                )
+                            ) {
+                                Text(
+                                    text = when (entry.item.sentStatus) {
+                                        SentStatus.SENT -> "Синхр."
+                                        SentStatus.EXPORTED -> "Экспорт."
+                                        SentStatus.NOT_SENT -> "Готов"
+                                    },
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                             if (entry.item.canDelete) {
                                 IconButton(
                                     modifier = Modifier.size(36.dp),
@@ -2196,7 +2451,7 @@ private fun MeasurementArchiveDetailScreen(
                                     softWrap = false
                                 )
                                 Text(
-                                    text = dto.repairType,
+                                    text = dto.repairType.displayRepairType(),
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     softWrap = false
@@ -2227,7 +2482,7 @@ private fun MeasurementArchiveDetailScreen(
                                     softWrap = false
                                 )
                                 Text(
-                                    text = dto.repairType,
+                                    text = dto.repairType.displayRepairType(),
                                     style = MaterialTheme.typography.titleSmall,
                                     maxLines = 1,
                                     softWrap = false
@@ -2368,13 +2623,58 @@ private fun SyncScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.measurementState.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val pendingMeasurements by viewModel.pendingMeasurements.collectAsState()
     val hasDrafts = pendingMeasurements.isNotEmpty()
+    var syncServerUrlText by rememberSaveable { mutableStateOf(settings.syncServerUrl) }
+    var syncPasswordText by rememberSaveable { mutableStateOf(settings.syncPassword) }
+    var syncServerUrlTouched by rememberSaveable { mutableStateOf(false) }
+    var syncPasswordTouched by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(settings.syncServerUrl) {
+        if (!syncServerUrlTouched && syncServerUrlText.isBlank() && settings.syncServerUrl.isNotBlank()) {
+            syncServerUrlText = settings.syncServerUrl
+        }
+    }
+    LaunchedEffect(settings.syncPassword) {
+        if (!syncPasswordTouched && syncPasswordText.isBlank() && settings.syncPassword.isNotBlank()) {
+            syncPasswordText = settings.syncPassword
+        }
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             viewModel.loadImportPreview(text)
         }
+    }
+
+    if (state.syncConflictSummary.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("Найдены конфликты") },
+            text = {
+                Text(
+                    "На сервере и в телефоне есть разные версии локомотивов.\n\n${state.syncConflictSummary}"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.pushLocalReferenceToServer(syncServerUrlText.trim(), syncPasswordText)
+                    }
+                ) {
+                    Text("Отправить локальные")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.clearSyncConflictSummary()
+                    }
+                ) {
+                    Text("Оставить сервер")
+                }
+            }
+        )
     }
 
     Column(
@@ -2389,6 +2689,70 @@ private fun SyncScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item {
+                // Плашка онлайн-синхронизации
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Share, null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Онлайн-синхронизация", style = MaterialTheme.typography.titleLarge)
+                        }
+                        Text(
+                            "Мобильное приложение подключается к веб-серверу по обычному HTTP и использует тот же вход, что и веб-версия.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "Для отправки изменений нужен пароль редактирования из веб-входа.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        BigTextField(
+                            value = syncServerUrlText,
+                            onValueChange = {
+                                syncServerUrlTouched = true
+                                syncServerUrlText = it
+                                viewModel.updateSyncServerUrl(it)
+                            },
+                            label = "Адрес сервера",
+                            keyboardType = KeyboardType.Uri
+                        )
+                        BigTextField(
+                            value = syncPasswordText,
+                            onValueChange = {
+                                syncPasswordTouched = true
+                                syncPasswordText = it
+                                viewModel.updateSyncPassword(it)
+                            },
+                            label = "Пароль веб-входа",
+                            keyboardType = KeyboardType.Password,
+                            visualTransformation = PasswordVisualTransformation()
+                        )
+                        Button(
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            onClick = { viewModel.syncWithServer(syncServerUrlText.trim(), syncPasswordText) },
+                            enabled = syncServerUrlText.isNotBlank() && syncPasswordText.isNotBlank(),
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Text("Синхронизировать")
+                        }
+                        if (state.syncStatusMessage.isNotBlank()) {
+                            Text(
+                                state.syncStatusMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
         item {
             // Плашка статуса обмена
             StatusCard(hasDrafts, pendingMeasurements.size, onOpenDrafts)
@@ -2490,14 +2854,14 @@ private fun StatusCard(hasDrafts: Boolean, draftsCount: Int, onOpenDrafts: () ->
                 )
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Есть черновики ($draftsCount)",
+                        "Ожидают отправки ($draftsCount)",
                         modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.titleMedium,
                         color = color,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        "Сначала завершите экспорт черновиков.",
+                        "Синхронизируйте приложение для передачи данных.",
                         modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.bodySmall,
                         color = color.copy(alpha = 0.8f),
@@ -2760,7 +3124,7 @@ private fun DraftsScreen(
     ) {
         // Заголовок вкладки черновиков
         Text(
-            "Черновики",
+            "Очередь отправки",
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center
@@ -2772,7 +3136,7 @@ private fun DraftsScreen(
         )
         if (drafts.isEmpty()) {
             Card {
-                Text("Черновиков нет.", modifier = Modifier.padding(16.dp))
+                Text("Нет данных для отправки.", modifier = Modifier.padding(16.dp))
             }
         } else {
             Column(
@@ -2794,7 +3158,7 @@ private fun DraftsScreen(
                         onClick = { onOpenDraft(draft.measurementId) }
                     ) {
                         Text(
-                            "${draft.series} ${draft.number} • ${draft.measurementDate.displayDate()} • ${draft.repairType}",
+                            "${draft.series} ${draft.number} • ${draft.measurementDate.displayDate()} • ${draft.repairType.displayRepairType()}",
                             maxLines = 1,
                             softWrap = false
                         )
@@ -2912,6 +3276,7 @@ private fun BigTextField(
     label: String,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
     focusRequester: FocusRequester? = null,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
@@ -2924,6 +3289,7 @@ private fun BigTextField(
         label = { Text(label) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        visualTransformation = visualTransformation,
         keyboardActions = keyboardActions,
     )
 }
@@ -3048,13 +3414,20 @@ private fun List<ru.depo.zamerykp.domain.ArchiveItem>.firstRepairDate(type: Stri
         ?.displayDate()
 
 private fun String.normalizeRepairType(): String =
-    uppercase().replace('–', '-').replace('—', '-').replace(" ", "")
+    uppercase()
+        .replace('–', '-')
+        .replace('—', '-')
+        .replace("-", "")
+        .replace(" ", "")
+
+private fun String.displayRepairType(): String =
+    replace("-", "")
 
 private fun repairTypesFor(locomotive: LocomotiveEntity?): List<String> {
     val seriesKey = locomotive?.series?.seriesKey().orEmpty()
     return when {
         seriesKey.startsWith("ПЭ2М") -> listOf("ТО", "ТР")
-        seriesKey.startsWith("ТЭМ") -> listOf("ТО-2", "ТО-3", "ТР-1", "ТР-2", "ТР-3", "СР", "КР", "ТО-4")
+        seriesKey.startsWith("ТЭМ") -> listOf("ТО2", "ТО3", "ТР1", "ТР2", "ТР3", "СР", "КР", "ТО4")
         else -> emptyList()
     }
 }

@@ -4,8 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -13,6 +16,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.depo.zamerykp.AppContainer
 import ru.depo.zamerykp.data.db.LocomotiveEntity
+import ru.depo.zamerykp.data.repository.LocomotiveServerInfo
 import ru.depo.zamerykp.data.db.AppSettingsEntity
 import ru.depo.zamerykp.data.db.WheelPairProfileEntity
 import ru.depo.zamerykp.data.db.WheelSideMeasurementEntity
@@ -21,12 +25,17 @@ import ru.depo.zamerykp.domain.ArchiveItem
 import ru.depo.zamerykp.domain.ImportPayload
 import ru.depo.zamerykp.domain.MeasurementField
 import ru.depo.zamerykp.domain.MeasurementExportDto
+import ru.depo.zamerykp.domain.RepairDateItem
 import ru.depo.zamerykp.domain.VoiceCommand
 import ru.depo.zamerykp.domain.VoiceCommandParser
 import ru.depo.zamerykp.domain.VoiceParseResult
+import ru.depo.zamerykp.domain.MeasurementStatus
 import ru.depo.zamerykp.domain.WheelSide
 import ru.depo.zamerykp.domain.suggestedFileName
+import ru.depo.zamerykp.data.repository.ServerSyncRepository
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.roundToInt
 
 enum class ImportPayloadKind {
@@ -75,12 +84,13 @@ data class ImportUiState(
 
 data class MeasurementUiState(
     val activeSessionId: String? = null,
+    val activeSessionStatus: MeasurementStatus = MeasurementStatus.DRAFT,
     val selectedLocomotiveId: Long? = null,
     val selectedWheelPair: Int = 1,
     val selectedSide: WheelSide = WheelSide.LEFT,
     val inputMode: MeasurementInputMode = MeasurementInputMode.MANUAL,
     val measurementDate: String = LocalDate.now().toString(),
-    val repairType: String = "ТО-3",
+    val repairType: String = "ТО3",
     val sides: List<WheelSideMeasurementEntity> = emptyList(),
     val selectedArchiveMeasurementId: String? = null,
     val selectedArchiveMeasurement: MeasurementExportDto? = null,
@@ -95,6 +105,8 @@ data class MeasurementUiState(
     val backupFileName: String = "",
     val backupShareRequestNonce: Long = 0L,
     val backupStatusMessage: String = "",
+    val syncStatusMessage: String = "",
+    val syncConflictSummary: String = "",
     val importCheckMessage: String = "",
     val importUi: ImportUiState = ImportUiState(),
     val voiceFlowState: VoiceFlowState = VoiceFlowState.IDLE,
@@ -144,6 +156,30 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettingsEntity())
 
     private val sessionState = kotlinx.coroutines.flow.MutableStateFlow(MeasurementUiState())
+    private val repairDatesLocomotiveId = MutableStateFlow<Long?>(null)
+    private data class RepairDatesSnapshot(
+        val locomotiveId: Long?,
+        val locomotives: List<LocomotiveEntity>,
+        val archive: List<ArchiveItem>,
+        val settings: AppSettingsEntity,
+    )
+
+    val repairDates: StateFlow<List<RepairDateItem>> =
+        combine(repairDatesLocomotiveId, locomotives, archive, settings) { locomotiveId, locomotives, archive, settings ->
+            RepairDatesSnapshot(locomotiveId, locomotives, archive, settings)
+        }.flatMapLatest { snapshot ->
+            flow {
+                emit(
+                    buildRepairDates(
+                        locomotiveId = snapshot.locomotiveId,
+                        locomotivesSnapshot = snapshot.locomotives,
+                        archiveSnapshot = snapshot.archive,
+                        settingsSnapshot = snapshot.settings,
+                        serverSyncRepository = container.serverSyncRepository,
+                    )
+                )
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val measurementState: StateFlow<MeasurementUiState> =
         sessionState.flatMapLatest { state ->
@@ -174,10 +210,27 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     fun selectLocomotive(id: Long?) {
         sessionState.value = sessionState.value.copy(selectedLocomotiveId = id)
+        repairDatesLocomotiveId.value = id
+    }
+
+    fun refreshRepairDates(locomotiveId: Long?) {
+        repairDatesLocomotiveId.value = locomotiveId
     }
 
     fun updateRepairType(value: String) {
         sessionState.value = sessionState.value.copy(repairType = value)
+    }
+
+    fun updateSyncServerUrl(value: String) {
+        viewModelScope.launch {
+            container.settingsRepository.updateSyncServerUrl(value)
+        }
+    }
+
+    fun updateSyncPassword(value: String) {
+        viewModelScope.launch {
+            container.settingsRepository.updateSyncPassword(value)
+        }
     }
 
     fun updateDate(value: String) {
@@ -223,6 +276,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             val session = container.measurementRepository.getSession(id) ?: return@launch
             sessionState.value = sessionState.value.copy(
                 activeSessionId = session.id,
+                activeSessionStatus = session.status,
                 selectedLocomotiveId = session.locomotiveId,
                 selectedWheelPair = 1,
                 selectedSide = WheelSide.LEFT,
@@ -252,6 +306,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             )
             sessionState.value = sessionState.value.copy(
                 activeSessionId = id,
+                activeSessionStatus = MeasurementStatus.DRAFT,
                 voiceFlowState = VoiceFlowState.IDLE,
                 voiceFlowResumeState = null,
                 voiceMeasurementArmed = false,
@@ -271,6 +326,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             )
             sessionState.value = sessionState.value.copy(
                 activeSessionId = id,
+                activeSessionStatus = MeasurementStatus.DRAFT,
                 selectedWheelPair = 1,
                 selectedSide = WheelSide.LEFT,
                 voiceMeasurementArmed = false,
@@ -591,6 +647,9 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             announceVoiceWithResult(message)
             return
         }
+        val profile = activeProfiles.value.firstOrNull { it.number == targetPair }
+        val kc = if (side == WheelSide.LEFT) profile?.kcDiameterLeft else profile?.kcDiameterRight
+        val diameter = if (kc != null && command.bandageThickness != null) (kc + command.bandageThickness * 2).roundToInt().toDouble() else null
         viewModelScope.launch {
             container.measurementRepository.saveSideValue(
                 sessionId = sessionId,
@@ -600,7 +659,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 flangeWear = command.flangeWear,
                 flangeSteepness = command.flangeSteepness,
                 bandageThickness = command.bandageThickness,
-                bandageDiameter = null,
+                bandageDiameter = diameter,
             )
             sessionState.value = sessionState.value.copy(
                 selectedWheelPair = targetPair,
@@ -637,6 +696,9 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             announceVoiceWithResult(message)
             return
         }
+        val profile = activeProfiles.value.firstOrNull { it.number == state.selectedWheelPair }
+        val kc = if (state.selectedSide == WheelSide.LEFT) profile?.kcDiameterLeft else profile?.kcDiameterRight
+        val diameter = if (kc != null && bandageThickness != null) (kc + bandageThickness * 2).roundToInt().toDouble() else null
         viewModelScope.launch {
             container.measurementRepository.saveSideValue(
                 sessionId = sessionId,
@@ -646,7 +708,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 flangeWear = flangeWear,
                 flangeSteepness = flangeSteepness,
                 bandageThickness = bandageThickness,
-                bandageDiameter = null,
+                bandageDiameter = diameter,
             )
             sessionState.value = sessionState.value.copy(
                 lastValidationText = "",
@@ -665,16 +727,16 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         bandageThickness: Double?,
     ): String? {
         if (flangeThickness != null && flangeThickness !in 20.0..33.0) {
-            return "Гребень должен быть от 20 до 33. Сейчас: $flangeThickness"
+            return "Гребень ошибка"
         }
         if (flangeWear != null && flangeWear !in 0.0..10.0) {
-            return "Прокат должен быть от 0 до 10. Сейчас: $flangeWear"
+            return "Прокат ошибка"
         }
         if (flangeSteepness != null && flangeSteepness !in 5.0..15.0) {
-            return "Крутизна должна быть от 5 до 15. Сейчас: $flangeSteepness"
+            return "Крутизна ошибка"
         }
         if (bandageThickness != null && bandageThickness < 30.0) {
-            return "Бандаж должен быть не меньше 30. Сейчас: $bandageThickness"
+            return "Бандаж ошибка"
         }
         return null
     }
@@ -739,6 +801,15 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun finishMeasurement(measurementId: String) {
+        viewModelScope.launch {
+            container.measurementRepository.finishSession(measurementId)
+            if (sessionState.value.activeSessionId == measurementId) {
+                sessionState.value = resetMeasurementState()
+            }
+        }
+    }
+
     fun requestExportShare() {
         val id = sessionState.value.activeSessionId ?: return
         requestExportShare(id)
@@ -747,7 +818,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     fun requestExportShare(measurementId: String) {
         viewModelScope.launch {
             if (measurementId == sessionState.value.activeSessionId) {
-                container.measurementRepository.finishSession(measurementId)
                 container.measurementRepository.markExported(measurementId)
             }
             val dto = container.exportRepository.buildExport(measurementId)
@@ -765,7 +835,6 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     fun completeExport() {
         val id = sessionState.value.activeSessionId ?: return
         viewModelScope.launch {
-            container.measurementRepository.finishSession(id)
             container.measurementRepository.markExported(id)
             sessionState.value = sessionState.value.copy(activeSessionId = null)
         }
@@ -792,6 +861,81 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 archiveExportShareRequestNonce = System.currentTimeMillis(),
             )
         }
+    }
+
+    fun syncWithServer(serverBaseUrl: String, password: String) {
+        viewModelScope.launch {
+            sessionState.value = sessionState.value.copy(syncStatusMessage = "Синхронизация...")
+            try {
+                val result = container.serverSyncRepository.sync(
+                    serverBaseUrl = serverBaseUrl,
+                    password = password,
+                )
+                sessionState.value = sessionState.value.copy(
+                    syncStatusMessage = buildString {
+                        append("Синхронизация завершена. ")
+                        append("Отправлено замеров: ${result.archivePushed}. ")
+                        append("Получено: справочник ${result.referencePulled}, архив ${result.archivePulled}.")
+                    }
+                        .plus(
+                            if (result.referenceConflicts.isNotEmpty()) {
+                                "\nЕсть конфликты справочника: ${result.referenceConflicts.size}. " +
+                                    "Можно отправить локальные изменения на сервер или оставить серверную версию."
+                            } else {
+                                ""
+                            }
+                        ),
+                    syncConflictSummary = if (result.referenceConflicts.isNotEmpty()) {
+                        result.referenceConflicts.joinToString(separator = "\n") { conflict ->
+                            "${conflict.series} ${conflict.number}: ${conflict.reason} " +
+                                "(локально ${conflict.localUpdatedAt.toSyncTime()}, сервер ${conflict.serverUpdatedAt.toSyncTime()})"
+                        }
+                    } else {
+                        ""
+                    }
+                )
+            } catch (error: Exception) {
+                sessionState.value = sessionState.value.copy(
+                    syncStatusMessage = "Ошибка синхронизации: ${error.message ?: error}",
+                    syncConflictSummary = ""
+                )
+            }
+        }
+    }
+
+    suspend fun loadLocomotiveInfo(locomotiveId: Long): Result<LocomotiveServerInfo?> {
+        val locomotive = locomotives.value.firstOrNull { it.id == locomotiveId }
+            ?: return Result.failure(IllegalStateException("Локомотив не найден."))
+        val currentSettings = settings.value
+        return runCatching {
+            container.serverSyncRepository.fetchLocomotiveInfo(
+                serverBaseUrl = currentSettings.syncServerUrl,
+                password = currentSettings.syncPassword,
+                series = locomotive.series,
+                number = locomotive.number,
+            )
+        }
+    }
+
+    fun pushLocalReferenceToServer(serverBaseUrl: String, password: String) {
+        viewModelScope.launch {
+            sessionState.value = sessionState.value.copy(syncStatusMessage = "Отправка локального справочника...")
+            try {
+                val count = container.serverSyncRepository.pushLocalReferenceSnapshot(serverBaseUrl, password)
+                sessionState.value = sessionState.value.copy(
+                    syncStatusMessage = "Локальный справочник отправлен на сервер: ${count} локомотивов.",
+                    syncConflictSummary = ""
+                )
+            } catch (error: Exception) {
+                sessionState.value = sessionState.value.copy(
+                    syncStatusMessage = "Ошибка отправки справочника: ${error.message ?: error}"
+                )
+            }
+        }
+    }
+
+    fun clearSyncConflictSummary() {
+        sessionState.value = sessionState.value.copy(syncConflictSummary = "")
     }
 
     fun requestFullBackupShare() {
@@ -999,6 +1143,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             val draft = container.measurementRepository.getLatestDraftSession() ?: return@launch
             sessionState.value = sessionState.value.copy(
                 activeSessionId = draft.id,
+                activeSessionStatus = draft.status,
                 selectedLocomotiveId = draft.locomotiveId,
                 measurementDate = draft.measurementDate,
                 repairType = draft.repairType,
@@ -1013,6 +1158,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             voiceFlowState = resumeState,
             voiceFlowResumeState = null,
             voiceMeasurementArmed = resumeState != VoiceFlowState.IDLE && resumeState != VoiceFlowState.SPEAKING,
+            voiceAnnouncement = "",
         )
     }
 
@@ -1038,6 +1184,81 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         )
     }
 }
+
+private fun Long.toSyncTime(): String =
+    if (this <= 0L) {
+        "нет"
+    } else {
+        Instant.ofEpochMilli(this)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDateTime()
+            .toString()
+    }
+
+private suspend fun buildRepairDates(
+    locomotiveId: Long?,
+    locomotivesSnapshot: List<LocomotiveEntity>,
+    archiveSnapshot: List<ArchiveItem>,
+    settingsSnapshot: AppSettingsEntity,
+    serverSyncRepository: ServerSyncRepository,
+): List<RepairDateItem> {
+    if (locomotiveId == null) return emptyList()
+    val locomotive = locomotivesSnapshot.firstOrNull { it.id == locomotiveId } ?: return emptyList()
+    val archiveMap = archiveSnapshot
+        .filter { it.locomotiveTitle == "${locomotive.series} ${locomotive.number}" }
+        .groupBy { it.repairType.normalizeRepairType() }
+        .mapValues { (_, items) ->
+            items.maxByOrNull { it.measurementDate.toIsoDateMillis() ?: Long.MIN_VALUE }
+                ?.measurementDate
+                ?.displayDate()
+        }
+    val graphMap = runCatching {
+        serverSyncRepository.fetchRepairScheduleDates(
+            serverBaseUrl = settingsSnapshot.syncServerUrl,
+            password = settingsSnapshot.syncPassword,
+            series = locomotive.series,
+            number = locomotive.number,
+        )
+    }.getOrDefault(emptyMap())
+    val repairTypes = listOf("ТО3", "ТР1", "ТР2", "ТР3", "СР", "КР")
+    return repairTypes.map { repairType ->
+        val archiveDate = archiveMap[repairType.normalizeRepairType()]
+        val graphDate = graphMap[repairType.normalizeRepairType()]
+        when {
+            !archiveDate.isNullOrBlank() -> RepairDateItem(
+                repairType = repairType,
+                date = archiveDate,
+                sourceLabel = "КП",
+            )
+            !graphDate.isNullOrBlank() -> RepairDateItem(
+                repairType = repairType,
+                date = graphDate,
+                sourceLabel = "График",
+            )
+            else -> RepairDateItem(repairType = repairType)
+        }
+    }
+}
+
+private fun String.displayDate(): String =
+    runCatching {
+        LocalDate.parse(this).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+    }.getOrDefault(this)
+
+private fun String.toIsoDateMillis(): Long? =
+    runCatching {
+        LocalDate.parse(this)
+            .atStartOfDay(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+    }.getOrNull()
+
+private fun String.normalizeRepairType(): String =
+    uppercase()
+        .replace('–', '-')
+        .replace('—', '-')
+        .replace("-", "")
+        .replace(" ", "")
 
 class AppViewModelFactory(private val container: AppContainer) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")

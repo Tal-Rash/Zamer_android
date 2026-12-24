@@ -47,6 +47,9 @@ class MeasurementRepository(
     suspend fun getPendingMeasurements(): List<PendingMeasurementRow> =
         measurementDao.getPendingMeasurements()
 
+    suspend fun getSyncableMeasurements(): List<PendingMeasurementRow> =
+        measurementDao.getSyncableMeasurements()
+
     suspend fun hasPendingMeasurements(): Boolean =
         measurementDao.countPendingMeasurements() > 0
 
@@ -109,16 +112,24 @@ class MeasurementRepository(
         measurementDao.deleteWheelPairSides(sessionId, wheelPairNumber)
     }
 
+    suspend fun cleanupImportedLocomotives() {
+        locomotiveDao.deleteOrphanImportedLocomotives()
+    }
+
     suspend fun finishSession(id: String) {
         measurementDao.updateStatus(id, MeasurementStatus.FINISHED, System.currentTimeMillis())
     }
 
     suspend fun markExported(id: String) {
-        measurementDao.updateSentStatus(id, SentStatus.EXPORTED, System.currentTimeMillis())
+        val session = getSession(id) ?: return
+        if (session.sentStatus != SentStatus.SENT) {
+            measurementDao.updateSentStatus(id, SentStatus.EXPORTED, System.currentTimeMillis())
+        }
     }
 
     suspend fun markSent(id: String) {
-        measurementDao.updateSentStatus(id, SentStatus.SENT, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        measurementDao.updateSentStatusWithSyncTime(id, SentStatus.SENT, lastSyncedAt = now, updatedAt = now)
     }
 
     suspend fun deleteMeasurement(id: String): Boolean {
@@ -151,21 +162,17 @@ class MeasurementRepository(
         importWheelPairs: Boolean,
         importArchive: Boolean,
         archivePayload: Boolean = false,
-        allowedArchiveLocomotives: Set<String> = emptySet(),
-    ): String? {
-        if (allowedArchiveLocomotives.isNotEmpty()) {
-            val key = "${dto.locomotive.series.trim().uppercase()}|${dto.locomotive.number.trim()}"
-            if (key !in allowedArchiveLocomotives) {
-                return null
-            }
-        }
-
+        allowedArchiveLocomotives: Set<String>? = null,
+    ): String {
         val locomotive = if (archivePayload) {
             ensureArchiveLocomotive(
                 series = dto.locomotive.series,
                 number = dto.locomotive.number,
                 wheelPairCount = dto.locomotive.wheelPairCount,
                 comment = dto.locomotive.comment,
+                deletedAt = dto.locomotive.deletedAt,
+                allowedArchiveLocomotives = allowedArchiveLocomotives,
+                preserveExistingWheelPairCount = true,
             )
         } else {
             ensureImportedLocomotive(
@@ -173,8 +180,11 @@ class MeasurementRepository(
                 number = dto.locomotive.number,
                 wheelPairCount = dto.locomotive.wheelPairCount,
                 comment = dto.locomotive.comment,
+                updatedAt = System.currentTimeMillis(),
+                deletedAt = dto.locomotive.deletedAt,
                 createdOnPhone = dto.locomotive.isNew,
                 createIfMissing = importLocomotive || importArchive,
+                preserveExistingWheelPairCount = true,
             )
         } ?: return dto.measurementId
 
@@ -199,6 +209,9 @@ class MeasurementRepository(
 
         if (importArchive) {
             val now = System.currentTimeMillis()
+            if (archivePayload) {
+                measurementDao.deleteDuplicateLocalSessions(locomotive.id, dto.measurementDate, dto.repairType.trim())
+            }
             measurementDao.upsertSession(
                 MeasurementSessionEntity(
                     id = dto.measurementId,
@@ -208,7 +221,7 @@ class MeasurementRepository(
                     source = MeasurementSource.IMPORTED,
                     archivePayload = archivePayload,
                     status = MeasurementStatus.FINISHED,
-                    sentStatus = SentStatus.NOT_SENT,
+                    sentStatus = SentStatus.SENT,
                     createdAt = now,
                     updatedAt = now,
                 )
@@ -236,8 +249,12 @@ class MeasurementRepository(
             number = dto.number,
             wheelPairCount = dto.wheelPairCount,
             comment = "",
+            updatedAt = dto.updatedAt,
+            deletedAt = dto.deletedAt,
+            sortOrder = dto.sortOrder,
             createdOnPhone = false,
-            createIfMissing = importLocomotives || importWheelPairs || locomotiveDao.find(dto.series.normalizeSeries(), dto.number.normalizeNumber()) != null || locomotiveDao.findByNumber(dto.number.normalizeNumber()) != null,
+            createIfMissing = dto.deletedAt > 0L || importLocomotives || importWheelPairs || locomotiveDao.find(dto.series.normalizeSeries(), dto.number.normalizeNumber()) != null || locomotiveDao.findByNumber(dto.number.normalizeNumber()) != null,
+            preserveExistingWheelPairCount = false,
         ) ?: return
         if (!importWheelPairs) {
             if (importLocomotives) {
@@ -268,8 +285,12 @@ class MeasurementRepository(
         number: String,
         wheelPairCount: Int,
         comment: String,
+        updatedAt: Long,
+        deletedAt: Long,
+        sortOrder: Long = 0L,
         createdOnPhone: Boolean,
         createIfMissing: Boolean,
+        preserveExistingWheelPairCount: Boolean = false,
     ): ru.depo.zamerykp.data.db.LocomotiveEntity? {
         val now = System.currentTimeMillis()
         val normalizedSeries = series.normalizeSeries()
@@ -277,15 +298,22 @@ class MeasurementRepository(
         val existing = locomotiveDao.find(normalizedSeries, normalizedNumber)
             ?: locomotiveDao.findByNumber(normalizedNumber)
         if (existing == null && !createIfMissing) return null
+        val resolvedWheelPairCount = if (existing != null && preserveExistingWheelPairCount) {
+            existing.wheelPairCount
+        } else {
+            wheelPairCount.coerceAtLeast(1)
+        }
         val entity = ru.depo.zamerykp.data.db.LocomotiveEntity(
             id = existing?.id ?: 0L,
             series = normalizedSeries,
             number = normalizedNumber,
-            wheelPairCount = wheelPairCount.coerceAtLeast(1),
+            wheelPairCount = resolvedWheelPairCount,
             comment = if (comment.isBlank()) existing?.comment.orEmpty() else comment.trim(),
             createdOnPhone = existing?.createdOnPhone ?: createdOnPhone,
             createdAt = existing?.createdAt ?: now,
-            updatedAt = now,
+            updatedAt = if (updatedAt > 0L) maxOf(existing?.updatedAt ?: 0L, updatedAt) else now,
+            deletedAt = deletedAt,
+            sortOrder = if (sortOrder > 0L) sortOrder else existing?.sortOrder ?: 0L,
         )
         if (existing == null) {
             locomotiveDao.upsert(entity)
@@ -299,6 +327,8 @@ class MeasurementRepository(
                 createdOnPhone = entity.createdOnPhone,
                 createdAt = entity.createdAt,
                 updatedAt = entity.updatedAt,
+                deletedAt = entity.deletedAt,
+                sortOrder = entity.sortOrder,
             )
         }
         val savedId = existing?.id ?: 0L
@@ -315,21 +345,35 @@ class MeasurementRepository(
         number: String,
         wheelPairCount: Int,
         comment: String,
+        deletedAt: Long,
+        allowedArchiveLocomotives: Set<String>? = null,
+        preserveExistingWheelPairCount: Boolean = false,
     ): ru.depo.zamerykp.data.db.LocomotiveEntity? {
         val now = System.currentTimeMillis()
         val normalizedSeries = series.normalizeSeries()
         val normalizedNumber = number.normalizeNumber()
+        val key = archiveLocomotiveKey(normalizedSeries, normalizedNumber)
+        if (allowedArchiveLocomotives != null && key !in allowedArchiveLocomotives) {
+            return locomotiveDao.find(normalizedSeries, normalizedNumber)
+                ?: locomotiveDao.findByNumber(normalizedNumber)
+        }
         val existing = locomotiveDao.find(normalizedSeries, normalizedNumber)
             ?: locomotiveDao.findByNumber(normalizedNumber)
         val entity = ru.depo.zamerykp.data.db.LocomotiveEntity(
             id = existing?.id ?: 0L,
             series = if (existing?.series.isNullOrBlank()) normalizedSeries else existing.series.normalizeSeries(),
             number = normalizedNumber,
-            wheelPairCount = maxOf(existing?.wheelPairCount ?: 1, wheelPairCount.coerceAtLeast(1)),
+            wheelPairCount = if (existing != null && preserveExistingWheelPairCount) {
+                existing.wheelPairCount
+            } else {
+                maxOf(existing?.wheelPairCount ?: 1, wheelPairCount.coerceAtLeast(1))
+            },
             comment = if (comment.isBlank()) existing?.comment.orEmpty() else comment.trim(),
             createdOnPhone = existing?.createdOnPhone ?: false,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now,
+            deletedAt = maxOf(existing?.deletedAt ?: 0L, deletedAt),
+            sortOrder = existing?.sortOrder ?: 0L,
         )
         if (existing == null) {
             locomotiveDao.upsert(entity)
@@ -343,6 +387,8 @@ class MeasurementRepository(
                 createdOnPhone = entity.createdOnPhone,
                 createdAt = entity.createdAt,
                 updatedAt = entity.updatedAt,
+                deletedAt = entity.deletedAt,
+                sortOrder = entity.sortOrder,
             )
         }
         val savedId = existing?.id ?: 0L
@@ -400,6 +446,9 @@ class MeasurementRepository(
 private fun String.normalizeSeries(): String = trim().uppercase()
 
 private fun String.normalizeNumber(): String = trim()
+
+private fun archiveLocomotiveKey(series: String, number: String): String =
+    "${series.trim().uppercase()}|${number.trim()}"
 
 private fun SideExportDto.toEntity(
     sessionId: String,

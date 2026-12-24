@@ -8,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonArray
@@ -60,6 +61,7 @@ class ExportRepository(
                 wheelPairCount = locomotive.wheelPairCount,
                 comment = locomotive.comment,
                 isNew = locomotive.createdOnPhone,
+                deletedAt = locomotive.deletedAt,
             ),
             repairType = session.repairType,
             measurementDate = session.measurementDate,
@@ -75,32 +77,6 @@ class ExportRepository(
 
     suspend fun exportJson(sessionId: String): String = json.encodeToString(buildExport(sessionId))
 
-    suspend fun buildReferenceExport(): ReferenceDataExportDto {
-        val locomotives = locomotiveDao.getAll()
-        val allProfiles = profileDao.getAll().groupBy { it.locomotiveId }
-        val dtos = locomotives.map { loco ->
-            val profiles = allProfiles[loco.id].orEmpty().sortedBy { it.number }
-            ReferenceLocomotiveExportDto(
-                series = loco.series,
-                number = loco.number,
-                wheelPairCount = loco.wheelPairCount,
-                wheelPairs = profiles.map { prof ->
-                    ReferenceWheelPairExportDto(
-                        number = prof.number,
-                        axisNumber = prof.axisNumber,
-                        diameterLeft = prof.kcDiameterLeft,
-                        diameterRight = prof.kcDiameterRight,
-                    )
-                },
-                updatedAt = loco.updatedAt,
-            )
-        }
-        return ReferenceDataExportDto(
-            exportedAt = OffsetDateTime.now().toString(),
-            locomotives = dtos,
-        )
-    }
-
     suspend fun buildArchiveExport(): ArchiveDataExportDto =
         ArchiveDataExportDto(
             exportedAt = OffsetDateTime.now().toString(),
@@ -108,6 +84,37 @@ class ExportRepository(
         )
 
     suspend fun exportArchiveJson(): String = json.encodeToString(buildArchiveExport())
+
+    suspend fun buildReferenceExport(): ReferenceDataExportDto {
+        val locomotives = locomotiveDao.getAll().collapseReferenceLocomotives()
+        val profiles = profileDao.getAll().groupBy { it.locomotiveId }
+        return ReferenceDataExportDto(
+            exportedAt = OffsetDateTime.now().toString(),
+            locomotives = locomotives.map { locomotive ->
+                val wheelPairs = profiles[locomotive.id].orEmpty()
+                    .sortedBy { it.number }
+                    .map { profile ->
+                        ReferenceWheelPairExportDto(
+                            number = profile.number,
+                            axisNumber = profile.axisNumber,
+                            diameterLeft = profile.kcDiameterLeft,
+                            diameterRight = profile.kcDiameterRight,
+                        )
+                    }
+                ReferenceLocomotiveExportDto(
+                    series = locomotive.series.trim().uppercase(),
+                    number = locomotive.number,
+                    wheelPairCount = locomotive.wheelPairCount,
+                    sortOrder = locomotive.sortOrder,
+                    updatedAt = locomotive.updatedAt,
+                    deletedAt = locomotive.deletedAt,
+                    wheelPairs = wheelPairs,
+                )
+            },
+        )
+    }
+
+    suspend fun exportReferenceJson(): String = json.encodeToString(buildReferenceExport())
 
     fun parseExport(text: String): MeasurementExportDto {
         return parseImportEnvelope(text).measurement
@@ -193,6 +200,7 @@ class ExportRepository(
                 wheelPairCount = locomotive["wheelPairCount"]?.jsonPrimitive?.intOrNull ?: wheelPairs.size,
                 comment = locomotive["comment"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 isNew = locomotive["isNew"]?.jsonPrimitive?.booleanOrNull ?: false,
+                deletedAt = locomotive["deletedAt"]?.jsonPrimitive?.longOrNull ?: 0L,
             ),
             repairType = obj["repairType"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             measurementDate = obj["measurementDate"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -220,6 +228,26 @@ class ExportRepository(
             bandageDiameter = obj["bandageDiameter"]?.jsonPrimitive?.doubleOrNull,
         )
     }
+}
+
+private fun List<ru.depo.zamerykp.data.db.LocomotiveEntity>.collapseReferenceLocomotives(): List<ru.depo.zamerykp.data.db.LocomotiveEntity> {
+    return this
+        .groupBy { "${it.series.trim().uppercase()}|${it.number.trim()}" }
+        .values
+        .mapNotNull { group ->
+            group.maxWithOrNull(
+                compareBy<ru.depo.zamerykp.data.db.LocomotiveEntity> { it.updatedAt }
+                    .thenBy { it.deletedAt }
+                    .thenBy { it.id },
+            )
+        }
+        .sortedWith(
+            compareBy<ru.depo.zamerykp.data.db.LocomotiveEntity> { it.sortOrder }
+                .thenByDescending { it.updatedAt }
+                .thenByDescending { it.deletedAt }
+                .thenBy { it.series.trim().uppercase() }
+                .thenBy { it.number.trim() },
+        )
 }
 
 private fun ru.depo.zamerykp.data.db.WheelSideMeasurementEntity?.toDto(): SideExportDto =

@@ -23,6 +23,8 @@ data class LocomotiveEntity(
     val createdOnPhone: Boolean = true,
     val createdAt: Long,
     val updatedAt: Long,
+    val deletedAt: Long = 0L,
+    val sortOrder: Long = 0L,
 )
 
 @Entity(
@@ -70,6 +72,7 @@ data class MeasurementSessionEntity(
     val sentStatus: SentStatus = SentStatus.NOT_SENT,
     val createdAt: Long,
     val updatedAt: Long,
+    val lastSyncedAt: Long = 0L,
 )
 
 @Entity(
@@ -106,4 +109,27 @@ data class AppSettingsEntity(
     val keepVoiceServiceEnabled: Boolean = true,
     val keepScreenOn: Boolean = true,
     val voskModelUri: String = "",
+    val syncServerUrl: String = "",
+    val syncPassword: String = "",
+)
+
+@Entity(
+    tableName = "manual_repair_dates",
+    primaryKeys = ["locomotiveId", "repairType"],
+    foreignKeys = [
+        ForeignKey(
+            entity = LocomotiveEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["locomotiveId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [Index("locomotiveId")]
+)
+data class ManualRepairDateEntity(
+    val locomotiveId: Long,
+    val repairType: String,
+    val measurementDate: String,
+    val updatedAt: Long,
+    val deletedAt: Long? = null
 )

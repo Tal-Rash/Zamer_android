@@ -72,6 +72,8 @@ private fun LocomotiveEntity.toDto() = BackupLocomotiveDto(
     createdOnPhone = createdOnPhone,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    deletedAt = deletedAt,
+    sortOrder = sortOrder,
 )
 
 private fun WheelPairProfileEntity.toDto() = BackupWheelPairProfileDto(
@@ -123,6 +125,8 @@ private fun BackupLocomotiveDto.toEntity() = LocomotiveEntity(
     createdOnPhone = createdOnPhone,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    deletedAt = deletedAt,
+    sortOrder = sortOrder,
 )
 
 private fun BackupWheelPairProfileDto.toEntity() = WheelPairProfileEntity(

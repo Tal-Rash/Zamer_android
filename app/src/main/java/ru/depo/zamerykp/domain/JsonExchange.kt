@@ -66,6 +66,7 @@ data class LocomotiveExportDto(
     val wheelPairCount: Int,
     val comment: String = "",
     val isNew: Boolean = false,
+    val deletedAt: Long = 0L,
 )
 
 @Serializable
@@ -73,10 +74,11 @@ data class ReferenceLocomotiveExportDto(
     val series: String,
     val number: String,
     val wheelPairCount: Int,
-    val wheelPairs: List<ReferenceWheelPairExportDto> = emptyList(),
-    val sortOrder: Int = 0,
-    val deletedAt: Long = 0L,
+    val serviceLife: String = "",
+    val sortOrder: Long = 0L,
     val updatedAt: Long = 0L,
+    val deletedAt: Long = 0L,
+    val wheelPairs: List<ReferenceWheelPairExportDto> = emptyList(),
 )
 
 @Serializable
@@ -113,6 +115,8 @@ data class BackupLocomotiveDto(
     val createdOnPhone: Boolean,
     val createdAt: Long,
     val updatedAt: Long,
+    val deletedAt: Long = 0L,
+    val sortOrder: Long = 0L,
 )
 
 @Serializable
