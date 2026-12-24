@@ -1,8 +1,8 @@
-name: Android CI (сборка APK)
+name: "Android CI (сборка APK)"
 
 on:
   # Только ручной запуск сборки кнопкой "Run workflow" во вкладке Actions на GitHub
-  workflow_dispatch:
+  workflow_dispatch: {}
 
 jobs:
   build:
