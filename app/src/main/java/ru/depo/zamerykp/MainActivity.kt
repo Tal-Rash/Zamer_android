@@ -15,6 +15,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +49,24 @@ class MainActivity : ComponentActivity() {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
+            // Синяя цветовая схема на базе AppAccentBlue (#276EF1) вместо стандартной фиолетовой Material 3
+            val appColorScheme = lightColorScheme(
+                primary = Color(0xFF276EF1),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFDCE7FF),
+                onPrimaryContainer = Color(0xFF0A2A66),
+                secondary = Color(0xFF3F5F90),
+                onSecondary = Color.White,
+                secondaryContainer = Color(0xFFE3ECFA),
+                onSecondaryContainer = Color(0xFF102A4C),
+                tertiary = Color(0xFF1E88E5),
+                onTertiary = Color.White,
+                tertiaryContainer = Color(0xFFD7ECFF),
+                onTertiaryContainer = Color(0xFF0A2E4D),
+                surfaceTint = Color(0xFF276EF1)
+            )
             MaterialTheme(
+                colorScheme = appColorScheme,
                 shapes = Shapes(
                     extraSmall = RoundedCornerShape(8.dp),
                     small = RoundedCornerShape(8.dp),
