@@ -19,6 +19,8 @@ import ru.depo.zamerykp.domain.ArchiveDataExportDto
 import ru.depo.zamerykp.domain.LocomotiveExportDto
 import ru.depo.zamerykp.domain.ImportPayload
 import ru.depo.zamerykp.domain.ReferenceDataExportDto
+import ru.depo.zamerykp.domain.ReferenceLocomotiveExportDto
+import ru.depo.zamerykp.domain.ReferenceWheelPairExportDto
 import ru.depo.zamerykp.domain.MeasurementExportDto
 import ru.depo.zamerykp.domain.SideExportDto
 import ru.depo.zamerykp.domain.WheelPairExportDto
@@ -72,6 +74,32 @@ class ExportRepository(
     }
 
     suspend fun exportJson(sessionId: String): String = json.encodeToString(buildExport(sessionId))
+
+    suspend fun buildReferenceExport(): ReferenceDataExportDto {
+        val locomotives = locomotiveDao.getAll()
+        val allProfiles = profileDao.getAll().groupBy { it.locomotiveId }
+        val dtos = locomotives.map { loco ->
+            val profiles = allProfiles[loco.id].orEmpty().sortedBy { it.number }
+            ReferenceLocomotiveExportDto(
+                series = loco.series,
+                number = loco.number,
+                wheelPairCount = loco.wheelPairCount,
+                wheelPairs = profiles.map { prof ->
+                    ReferenceWheelPairExportDto(
+                        number = prof.number,
+                        axisNumber = prof.axisNumber,
+                        diameterLeft = prof.kcDiameterLeft,
+                        diameterRight = prof.kcDiameterRight,
+                    )
+                },
+                updatedAt = loco.updatedAt,
+            )
+        }
+        return ReferenceDataExportDto(
+            exportedAt = OffsetDateTime.now().toString(),
+            locomotives = dtos,
+        )
+    }
 
     suspend fun buildArchiveExport(): ArchiveDataExportDto =
         ArchiveDataExportDto(

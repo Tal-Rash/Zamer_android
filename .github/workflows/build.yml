@@ -1,0 +1,43 @@
+name: Android CI (сборка APK)
+
+on:
+  # Только ручной запуск сборки кнопкой "Run workflow" во вкладке Actions на GitHub
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Сборка Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Получаем исходный код репозитория
+      - name: Получение исходного кода
+        uses: actions/checkout@v4
+
+      # 2. Устанавливаем JDK 17 (как указано в app/build.gradle.kts)
+      - name: Установка JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      # 3. Настраиваем Gradle с автоматическим кэшированием зависимостей
+      - name: Настройка Gradle и кэша
+        uses: gradle/actions/setup-gradle@v4
+
+      # 4. Выдаём права на выполнение gradlew (на Windows файл хранится без флага +x)
+      - name: Выдача прав на запуск gradlew
+        run: chmod +x ./gradlew
+
+      # 5. Собираем Debug APK
+      - name: Сборка Debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      # 6. Сохраняем собранный APK в артефакты GitHub Actions (доступен для скачивания 14 дней)
+      - name: Загрузка APK в артефакты
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZameryKp-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error

@@ -74,6 +74,9 @@ data class ReferenceLocomotiveExportDto(
     val number: String,
     val wheelPairCount: Int,
     val wheelPairs: List<ReferenceWheelPairExportDto> = emptyList(),
+    val sortOrder: Int = 0,
+    val deletedAt: Long = 0L,
+    val updatedAt: Long = 0L,
 )
 
 @Serializable

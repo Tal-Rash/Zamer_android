@@ -44,6 +44,9 @@ class MeasurementRepository(
     fun observePendingMeasurements(): Flow<List<PendingMeasurementRow>> =
         measurementDao.observePendingMeasurements()
 
+    suspend fun getPendingMeasurements(): List<PendingMeasurementRow> =
+        measurementDao.getPendingMeasurements()
+
     suspend fun hasPendingMeasurements(): Boolean =
         measurementDao.countPendingMeasurements() > 0
 
@@ -148,7 +151,15 @@ class MeasurementRepository(
         importWheelPairs: Boolean,
         importArchive: Boolean,
         archivePayload: Boolean = false,
-    ): String {
+        allowedArchiveLocomotives: Set<String> = emptySet(),
+    ): String? {
+        if (allowedArchiveLocomotives.isNotEmpty()) {
+            val key = "${dto.locomotive.series.trim().uppercase()}|${dto.locomotive.number.trim()}"
+            if (key !in allowedArchiveLocomotives) {
+                return null
+            }
+        }
+
         val locomotive = if (archivePayload) {
             ensureArchiveLocomotive(
                 series = dto.locomotive.series,
