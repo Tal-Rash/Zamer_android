@@ -3263,14 +3263,32 @@ private fun SettingsScreen(viewModel: AppViewModel, padding: PaddingValues) {
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
     val state by viewModel.measurementState.collectAsState()
+    // Переключатель отображения встроенной инструкции пользователя
+    var showManual by rememberSaveable { mutableStateOf(false) }
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             viewModel.restoreFullBackup(text)
         }
     }
-    Column(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    
+
+    if (showManual) {
+        AppManualScreen(
+            padding = padding,
+            onBack = { showManual = false }
+        )
+        return
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(padding)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+
         Divider()
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -3313,6 +3331,17 @@ private fun SettingsScreen(viewModel: AppViewModel, padding: PaddingValues) {
         }
         if (state.backupStatusMessage.isNotBlank()) {
             Text(state.backupStatusMessage, style = MaterialTheme.typography.bodyMedium)
+        }
+        Divider()
+        // Раздел со встроенной инструкцией к программе
+        Text("Справка")
+        OutlinedButton(
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            onClick = { showManual = true }
+        ) {
+            Icon(Icons.Default.Info, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Инструкция к программе")
         }
     }
 }
