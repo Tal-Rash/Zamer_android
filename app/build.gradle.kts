@@ -14,10 +14,25 @@ android {
         applicationId = "ru.depo.zamerykp.restored"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // В GitHub Actions номер версии растёт автоматически с каждой сборкой, чтобы Android корректно обновлял APK поверх
+        val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = ciRunNumber ?: 1
+        versionName = if (ciRunNumber != null) "1.0.$ciRunNumber" else "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Явно подключаем постоянный debug.keystore в CI, чтобы подпись APK не менялась между сборками
+    signingConfigs {
+        getByName("debug") {
+            val ciKeystorePath = System.getenv("ANDROID_DEBUG_KEYSTORE_PATH")
+            if (!ciKeystorePath.isNullOrBlank()) {
+                storeFile = file(ciKeystorePath)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildFeatures {

@@ -25,8 +25,7 @@ jobs:
       - name: Настройка Gradle и кэша
         uses: gradle/actions/setup-gradle@v4
 
-      # 4. Восстанавливаем постоянный debug.keystore из секретов GitHub,
-      # чтобы собранный APK всегда имел ту же подпись и вставал поверх установленной версии
+      # 4. Восстанавливаем постоянный debug.keystore из секретов GitHub и проверяем его целостность
       - name: Восстановление ключа подписи (debug.keystore)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
@@ -35,16 +34,22 @@ jobs:
             echo "Ошибка: не задан секрет ANDROID_DEBUG_KEYSTORE_BASE64 в настройках репозитория (Settings -> Secrets and variables -> Actions)."
             exit 1
           fi
-          mkdir -p "$HOME/.android"
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$HOME/.android/debug.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${{ runner.temp }}/debug.keystore"
+          # Проверяем, что ключ корректно декодировался и открывается стандартным паролем android
+          keytool -list -keystore "${{ runner.temp }}/debug.keystore" -storepass android -alias androiddebugkey
 
       # 5. Выдаём права на выполнение gradlew (на Windows файл хранится без флага +x)
       - name: Выдача прав на запуск gradlew
         run: chmod +x ./gradlew
 
-      # 6. Собираем Debug APK
+      # 6. Собираем Debug APK с явным путём к постоянному debug.keystore
       - name: Сборка Debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        env:
+          ANDROID_DEBUG_KEYSTORE_PATH: ${{ runner.temp }}/debug.keystore
+        run: |
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          # Выводим отпечаток сертификата собранного APK для контроля постоянства подписи
+          keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep -E "Owner:|SHA1:|SHA256:" || true
 
       # 7. Сохраняем собранный APK в артефакты GitHub Actions (доступен для скачивания 14 дней)
       - name: Загрузка APK в артефакты
