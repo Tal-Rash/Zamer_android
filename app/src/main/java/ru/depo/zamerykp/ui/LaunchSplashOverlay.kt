@@ -39,55 +39,56 @@ fun LaunchSplashOverlay(
     onFinished: () -> Unit
 ) {
     // Масштаб колёсной пары: стартует крупнее и плавно уменьшается
-    val logoScale = remember { Animatable(1.3f) }
+    val logoScale = remember { Animatable(1.35f) }
     // Прозрачность логотипа при появлении
     val logoAlpha = remember { Animatable(0f) }
     // Прозрачность и вертикальный сдвиг надписи «ТУ-18»
     val titleAlpha = remember { Animatable(0f) }
-    val titleOffsetY = remember { Animatable(24f) }
+    val titleOffsetY = remember { Animatable(28f) }
     // Общая прозрачность заставки для плавного исчезновения в конце
     val overlayAlpha = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
-        // Одновременно проявляем и плавно уменьшаем колёсную пару
+        // Плавно проявляем крупную колёсную пару и даём короткую паузу перед уменьшением
+        logoAlpha.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
+        )
+        delay(200)
+
+        // Запускаем плавное неспешное уменьшение колёсной пары
         val scaleJob = launch {
             logoScale.animateTo(
                 targetValue = 0.78f,
-                animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 1600, easing = FastOutSlowInEasing)
             )
         }
-        val fadeInJob = launch {
-            logoAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 300)
-            )
-        }
-        fadeInJob.join()
-        // Ждём большую часть уменьшения, затем плавно показываем «ТУ-18»
-        delay(300)
+
+        // Ближе к завершению уменьшения плавно проявляем надпись «ТУ-18»
+        delay(1000)
         val titleFadeJob = launch {
             titleAlpha.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
             )
         }
         val titleSlideJob = launch {
             titleOffsetY.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing)
             )
         }
         scaleJob.join()
         titleFadeJob.join()
         titleSlideJob.join()
 
-        // Короткая пауза, чтобы надпись «ТУ-18» успела прочитаться
-        delay(450)
+        // Пауза в конце, чтобы спокойно читалась надпись «ТУ-18»
+        delay(850)
 
         // Плавно растворяем заставку и открываем основной интерфейс
         overlayAlpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(durationMillis = 280)
+            animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
         )
         onFinished()
     }

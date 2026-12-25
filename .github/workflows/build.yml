@@ -8,6 +8,9 @@ jobs:
   build:
     name: Сборка Debug APK
     runs-on: ubuntu-latest
+    # Права на публикацию собранного APK в GitHub Releases
+    permissions:
+      contents: write
 
     steps:
       # 1. Получаем исходный код репозитория
@@ -51,11 +54,15 @@ jobs:
           # Выводим отпечаток сертификата собранного APK для контроля постоянства подписи
           keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep -E "Owner:|SHA1:|SHA256:" || true
 
-      # 7. Сохраняем собранный APK в артефакты GitHub Actions (доступен для скачивания 14 дней)
-      - name: Загрузка APK в артефакты
-        uses: actions/upload-artifact@v4
-        with:
-          name: ZameryKp-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
-          if-no-files-found: error
+      # 7. Публикуем готовый APK напрямую в GitHub Releases (без ZIP-архива — сразу ставится на телефон)
+      - name: Публикация APK в GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          APK_NAME="ZameryKp-${TAG}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          gh release create "${TAG}" "${APK_NAME}" \
+            --title "Замеры КП ${TAG}" \
+            --notes "Сборка APK из ветки \`${{ github.ref_name }}\` (коммит \`${{ github.sha }}\`)." \
+            --latest
