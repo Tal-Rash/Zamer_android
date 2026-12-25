@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.ZameryKp" parent="android:style/Theme.Material.Light.NoActionBar">
+        <!-- Белый фон системного запуска без обрезанной иконки: далее сразу показывается анимированная заставка Compose -->
         <item name="android:windowSplashScreenBackground">@android:color/white</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/zamer_icon</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_empty_icon</item>
         <item name="android:windowSplashScreenBrandingImage">@null</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@android:color/white</item>
         <item name="android:windowBackground">@drawable/splash_background</item>

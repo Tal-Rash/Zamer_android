@@ -11,11 +11,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
@@ -23,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import ru.depo.zamerykp.ui.AppRoot
 import ru.depo.zamerykp.ui.AppViewModel
 import ru.depo.zamerykp.ui.AppViewModelFactory
+import ru.depo.zamerykp.ui.LaunchSplashOverlay
 
 class MainActivity : ComponentActivity() {
     private var audioManager: AudioManager? = null
@@ -76,7 +83,16 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 Surface {
-                    AppRoot(viewModel = viewModel)
+                    // Показываем анимированную заставку только один раз при запуске (rememberSaveable переживает поворот экрана)
+                    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AppRoot(viewModel = viewModel)
+                        if (showLaunchSplash) {
+                            LaunchSplashOverlay(
+                                onFinished = { showLaunchSplash = false }
+                            )
+                        }
+                    }
                 }
             }
         }
