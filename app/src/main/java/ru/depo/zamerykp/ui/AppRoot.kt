@@ -2025,6 +2025,8 @@ private fun ArchiveLocomotivesScreen(
     var detailLocomotiveId by rememberSaveable { mutableStateOf<Long?>(null) }
     var detailMeasurements by remember { mutableStateOf<List<ArchiveMeasurementEntry>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
+    // Порядок сортировки замеров в архиве: сначала новые (true) или сначала старые (false)
+    var sortNewestFirst by rememberSaveable { mutableStateOf(true) }
 
     val detailLocomotive = sortedLocomotives.firstOrNull { it.id == detailLocomotiveId }
 
@@ -2054,15 +2056,16 @@ private fun ArchiveLocomotivesScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(padding)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (detailLocomotive == null) {
+            // Убран лишний нижний Spacer(48.dp), а внешние отступы перенесены в contentPadding,
+            // чтобы нижние плитки локомотивов не обрезались над нижней панелью навигации
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(sortedLocomotives, key = { it.id }) { locomotive ->
                     val locomotiveArchiveItems = archive.filter { it.locomotiveTitle == "${locomotive.series} ${locomotive.number}" }
@@ -2138,24 +2141,31 @@ private fun ArchiveLocomotivesScreen(
                     }
                 }
             }
-            Spacer(Modifier.fillMaxWidth().height(48.dp))
         } else {
-            ArchiveMeasurementTablesScreen(
-                viewModel = viewModel,
-                locomotive = detailLocomotive,
-                measurements = detailMeasurements,
-                loading = detailLoading,
-                chromeVisible = chromeVisible,
-                onToggleChrome = onToggleChrome,
-                onDeleteMeasurement = { measurementId ->
-                    viewModel.deleteMeasurement(measurementId)
-                },
-                onBack = {
-                    detailLocomotiveId = null
-                    detailMeasurements = emptyList()
-                    detailLoading = false
-                },
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp)
+            ) {
+                ArchiveMeasurementTablesScreen(
+                    viewModel = viewModel,
+                    locomotive = detailLocomotive,
+                    measurements = detailMeasurements,
+                    loading = detailLoading,
+                    sortNewestFirst = sortNewestFirst,
+                    onToggleSortOrder = { sortNewestFirst = it },
+                    chromeVisible = chromeVisible,
+                    onToggleChrome = onToggleChrome,
+                    onDeleteMeasurement = { measurementId ->
+                        viewModel.deleteMeasurement(measurementId)
+                    },
+                    onBack = {
+                        detailLocomotiveId = null
+                        detailMeasurements = emptyList()
+                        detailLoading = false
+                    },
+                )
+            }
         }
     }
 }
@@ -2166,11 +2176,21 @@ private fun ArchiveMeasurementTablesScreen(
     locomotive: LocomotiveEntity,
     measurements: List<ArchiveMeasurementEntry>,
     loading: Boolean,
+    sortNewestFirst: Boolean,
+    onToggleSortOrder: (Boolean) -> Unit,
     chromeVisible: Boolean,
     onToggleChrome: () -> Unit,
     onDeleteMeasurement: (String) -> Unit,
     onBack: () -> Unit,
 ) {
+    // Сортируем замеры по дате в зависимости от выбранного режима («Сначала новые» / «Сначала старые»)
+    val displayedMeasurements = remember(measurements, sortNewestFirst) {
+        if (sortNewestFirst) {
+            measurements.sortedByDescending { it.item.measurementDate.toIsoDateMillis() ?: Long.MIN_VALUE }
+        } else {
+            measurements.sortedBy { it.item.measurementDate.toIsoDateMillis() ?: Long.MAX_VALUE }
+        }
+    }
     val configuration = LocalConfiguration.current
     val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
     var scale by remember { mutableStateOf(1f) }
@@ -2227,21 +2247,68 @@ private fun ArchiveMeasurementTablesScreen(
                 userScrollEnabled = scale == 1f,
             ) {
                 item {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .background(MaterialTheme.colorScheme.secondaryContainer)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "${locomotive.series} ${locomotive.number} • ${measurements.size} ${measurementWord(measurements.size)}",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            softWrap = false,
-                            textAlign = TextAlign.Center
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.secondaryContainer)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${locomotive.series} ${locomotive.number} • ${displayedMeasurements.size} ${measurementWord(displayedMeasurements.size)}",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        // Переключатель сортировки архива замеров: «Сначала новые» / «Сначала старые»
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (sortNewestFirst) {
+                                Button(
+                                    onClick = { onToggleSortOrder(true) },
+                                    modifier = Modifier.weight(1f).height(40.dp),
+                                    shape = MaterialTheme.shapes.medium,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Сначала новые", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onToggleSortOrder(false) },
+                                    modifier = Modifier.weight(1f).height(40.dp),
+                                    shape = MaterialTheme.shapes.medium,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Сначала старые", maxLines = 1)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { onToggleSortOrder(true) },
+                                    modifier = Modifier.weight(1f).height(40.dp),
+                                    shape = MaterialTheme.shapes.medium,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Сначала новые", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = { onToggleSortOrder(false) },
+                                    modifier = Modifier.weight(1f).height(40.dp),
+                                    shape = MaterialTheme.shapes.medium,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Сначала старые", maxLines = 1)
+                                }
+                            }
+                        }
                     }
                 }
                 if (loading) {
@@ -2253,7 +2320,7 @@ private fun ArchiveMeasurementTablesScreen(
                         )
                     }
                 }
-                items(measurements, key = { it.item.measurementId }) { entry ->
+                items(displayedMeasurements, key = { it.item.measurementId }) { entry ->
                     val dto = entry.dto
                     Column(
                         modifier = Modifier
