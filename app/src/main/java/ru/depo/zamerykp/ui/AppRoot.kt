@@ -62,6 +62,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -2630,6 +2632,8 @@ private fun SyncScreen(
     var syncPasswordText by rememberSaveable { mutableStateOf(settings.syncPassword) }
     var syncServerUrlTouched by rememberSaveable { mutableStateOf(false) }
     var syncPasswordTouched by rememberSaveable { mutableStateOf(false) }
+    // Состояние показа/скрытия пароля веб-входа по нажатию на иконку глаза
+    var syncPasswordVisible by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(settings.syncServerUrl) {
         if (!syncServerUrlTouched && syncServerUrlText.isBlank() && settings.syncServerUrl.isNotBlank()) {
             syncServerUrlText = settings.syncServerUrl
@@ -2732,7 +2736,16 @@ private fun SyncScreen(
                             },
                             label = "Пароль веб-входа",
                             keyboardType = KeyboardType.Password,
-                            visualTransformation = PasswordVisualTransformation()
+                            visualTransformation = if (syncPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                // Кнопка переключения видимости пароля («глазок»)
+                                IconButton(onClick = { syncPasswordVisible = !syncPasswordVisible }) {
+                                    Icon(
+                                        imageVector = if (syncPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (syncPasswordVisible) "Скрыть пароль" else "Показать пароль"
+                                    )
+                                }
+                            }
                         )
                         Button(
                             modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -3277,6 +3290,7 @@ private fun BigTextField(
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
@@ -3290,6 +3304,7 @@ private fun BigTextField(
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         visualTransformation = visualTransformation,
+        trailingIcon = trailingIcon,
         keyboardActions = keyboardActions,
     )
 }
