@@ -3306,6 +3306,7 @@ private fun SettingsScreen(viewModel: AppViewModel, padding: PaddingValues) {
         Text("Для надежной работы отключите оптимизацию батареи для приложения в настройках Android.")
         Button(
             modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = MaterialTheme.shapes.medium,
             onClick = {
                 val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.fromParts("package", context.packageName, null)
@@ -3319,12 +3320,14 @@ private fun SettingsScreen(viewModel: AppViewModel, padding: PaddingValues) {
         Text("Резервная копия")
         Button(
             modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = MaterialTheme.shapes.medium,
             onClick = viewModel::requestFullBackupShare
         ) {
             Text("Создать резервную копию")
         }
         OutlinedButton(
             modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = MaterialTheme.shapes.medium,
             onClick = { backupLauncher.launch(arrayOf("application/json")) }
         ) {
             Text("Восстановить из резервной копии")
@@ -3337,6 +3340,7 @@ private fun SettingsScreen(viewModel: AppViewModel, padding: PaddingValues) {
         Text("Справка")
         OutlinedButton(
             modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = MaterialTheme.shapes.medium,
             onClick = { showManual = true }
         ) {
             Icon(Icons.Default.Info, contentDescription = null)
