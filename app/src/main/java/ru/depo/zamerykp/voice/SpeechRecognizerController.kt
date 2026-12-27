@@ -248,8 +248,9 @@ class SpeechRecognizerController(
         return when (commandParser.parse(text).command) {
             is VoiceCommand.FillCurrentSide,
             is VoiceCommand.FillSide,
-            // Команда одного параметра («гребень 28», «прокат три и пять») считается завершённой только когда распознано и само число
-            is VoiceCommand.SetValue -> true
+            // Команды с одним или несколькими именованными параметрами («гребень 28 прокат 3») завершены, когда распознано число
+            is VoiceCommand.SetValue,
+            is VoiceCommand.SetValues -> true
             else -> false
         }
     }

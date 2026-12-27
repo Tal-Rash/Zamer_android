@@ -575,6 +575,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 }
             }
             is VoiceCommand.SetValue -> applyVoiceValue(command.field, command.value)
+            is VoiceCommand.SetValues -> applyVoiceValues(command.values)
             is VoiceCommand.FillSide -> applyVoiceFillSide(command)
             is VoiceCommand.FillCurrentSide -> applyVoiceFillCurrentSide(command)
             VoiceCommand.Next -> {
@@ -675,11 +676,16 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun applyVoiceValue(field: MeasurementField, value: Double) {
+        applyVoiceValues(mapOf(field to value))
+    }
+
+    // Применяем сразу один или несколько именованных параметров к текущей выбранной стороне КП
+    private fun applyVoiceValues(values: Map<MeasurementField, Double>) {
         val current = currentSide()
-        val flangeThickness = if (field == MeasurementField.FLANGE_THICKNESS) value else current?.flangeThickness
-        val flangeWear = if (field == MeasurementField.FLANGE_WEAR) value else current?.flangeWear
-        val flangeSteepness = if (field == MeasurementField.FLANGE_STEEPNESS) value else current?.flangeSteepness
-        val bandageThickness = if (field == MeasurementField.BANDAGE_THICKNESS) value else current?.bandageThickness
+        val flangeThickness = values[MeasurementField.FLANGE_THICKNESS] ?: current?.flangeThickness
+        val flangeWear = values[MeasurementField.FLANGE_WEAR] ?: current?.flangeWear
+        val flangeSteepness = values[MeasurementField.FLANGE_STEEPNESS] ?: current?.flangeSteepness
+        val bandageThickness = values[MeasurementField.BANDAGE_THICKNESS] ?: current?.bandageThickness
         saveSideWithoutAdvance(flangeThickness, flangeWear, flangeSteepness, bandageThickness)
     }
 

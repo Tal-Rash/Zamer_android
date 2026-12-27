@@ -5,6 +5,8 @@ sealed interface VoiceCommand {
     data class StartMeasurementWithSide(val wheelPairNumber: Int? = null, val side: WheelSide) : VoiceCommand
     data class SelectSide(val wheelPairNumber: Int? = null, val side: WheelSide) : VoiceCommand
     data class SetValue(val field: MeasurementField, val value: Double) : VoiceCommand
+    // Запись сразу нескольких именованных параметров из одной фразы (например, «гребень 28 прокат 3»)
+    data class SetValues(val values: Map<MeasurementField, Double>) : VoiceCommand
     data class FillSide(
         val wheelPairNumber: Int? = null,
         val side: WheelSide,
@@ -166,6 +168,16 @@ class VoiceCommandParser {
             return VoiceCommand.SelectSide(pairNumber, side)
         }
 
+        // Сначала разбираем именованные параметры (1 или несколько в любой последовательности: «гребень 28 прокат 3»)
+        val namedValues = extractFieldValues(text)
+        if (namedValues.size == 1) {
+            val (field, value) = namedValues.entries.first()
+            return VoiceCommand.SetValue(field, value)
+        }
+        if (namedValues.size > 1) {
+            return VoiceCommand.SetValues(namedValues)
+        }
+
         val numbersOnly = normalizeSideValues(extractNumbers(text))
         if (numbersOnly.size >= 4) {
             return VoiceCommand.FillCurrentSide(
@@ -174,18 +186,6 @@ class VoiceCommandParser {
                 flangeSteepness = numbersOnly[2],
                 bandageThickness = numbersOnly[3],
             )
-        }
-
-        val field = when {
-            text.startsWith("гребень") -> MeasurementField.FLANGE_THICKNESS
-            text.startsWith("прокат") -> MeasurementField.FLANGE_WEAR
-            text.startsWith("крутизна") -> MeasurementField.FLANGE_STEEPNESS
-            text.startsWith("бандаж") -> MeasurementField.BANDAGE_THICKNESS
-            else -> null
-        }
-        if (field != null) {
-            val value = extractNumber(text)
-            if (value != null) return VoiceCommand.SetValue(field, value)
         }
 
         return VoiceCommand.Unknown(text)
@@ -322,6 +322,43 @@ class VoiceCommandParser {
         } else {
             ten to start + 1
         }
+    }
+
+    // Извлекаем все пары «название параметра + число» из фразы в произвольном порядке
+    private fun extractFieldValues(text: String): Map<MeasurementField, Double> {
+        val tokens = text
+            .split(" ")
+            .map { it.trim('.', ',', ':', ';') }
+            .filter { it.isNotBlank() }
+        val result = linkedMapOf<MeasurementField, Double>()
+        var index = 0
+        while (index < tokens.size) {
+            val field = resolveMeasurementField(tokens[index])
+            if (field == null) {
+                index++
+                continue
+            }
+            val valueStart = index + 1
+            var valueEnd = valueStart
+            while (valueEnd < tokens.size && resolveMeasurementField(tokens[valueEnd]) == null) {
+                valueEnd++
+            }
+            val slice = tokens.subList(valueStart, valueEnd).joinToString(" ")
+            val value = extractNumber(slice)
+            if (value != null) {
+                result[field] = value
+            }
+            index = valueEnd
+        }
+        return result
+    }
+
+    private fun resolveMeasurementField(token: String): MeasurementField? = when {
+        token.startsWith("греб") -> MeasurementField.FLANGE_THICKNESS
+        token.startsWith("прокат") -> MeasurementField.FLANGE_WEAR
+        token.startsWith("крутизн") -> MeasurementField.FLANGE_STEEPNESS
+        token.startsWith("бандаж") -> MeasurementField.BANDAGE_THICKNESS
+        else -> null
     }
 
     private fun extractNumber(text: String): Double? {
