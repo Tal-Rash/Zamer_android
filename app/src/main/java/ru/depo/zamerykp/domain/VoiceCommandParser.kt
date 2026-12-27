@@ -296,7 +296,9 @@ class VoiceCommandParser {
             val whole = parsed.first
             var nextIndex = parsed.second
             val fractionToken = tokens.getOrNull(nextIndex + 1)
-            if (tokens.getOrNull(nextIndex) == "и" && fractionToken != null && units.containsKey(fractionToken)) {
+            val separator = tokens.getOrNull(nextIndex)
+            // Поддерживаем дробную часть через «и» или «целых» (например, «три и пять», «три целых пять»)
+            if ((separator == "и" || separator == "целых") && fractionToken != null && units.containsKey(fractionToken)) {
                 result += "$whole.${units.getValue(fractionToken)}".toDouble()
                 index = nextIndex + 2
             } else {
@@ -328,6 +330,7 @@ class VoiceCommandParser {
             val fraction = match.groupValues.getOrNull(2).orEmpty()
             return if (fraction.isBlank()) whole.toDoubleOrNull() else "$whole.$fraction".toDoubleOrNull()
         }
-        return null
+        // Vosk возвращает числа словами («двадцать восемь», «три и пять»), поэтому разбираем их через extractSpokenNumbers
+        return extractSpokenNumbers(text).firstOrNull()
     }
 }

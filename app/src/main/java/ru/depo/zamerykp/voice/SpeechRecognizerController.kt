@@ -208,10 +208,6 @@ class SpeechRecognizerController(
             value.contains("закончить") ||
             value.contains("замеры окончены") ||
             isStartWithSideCommand(value) ||
-            value.startsWith("гребень") ||
-            value.startsWith("прокат") ||
-            value.startsWith("крутизна") ||
-            value.startsWith("бандаж") ||
             Regex("(?<!\\S)\\d+\\s*(?:п[эе]|пэ|пе|э[лль]|эл|ел)\\b").containsMatchIn(value)
     }
 
@@ -251,7 +247,9 @@ class SpeechRecognizerController(
     private fun isCompleteValueCommand(text: String): Boolean {
         return when (commandParser.parse(text).command) {
             is VoiceCommand.FillCurrentSide,
-            is VoiceCommand.FillSide -> true
+            is VoiceCommand.FillSide,
+            // Команда одного параметра («гребень 28», «прокат три и пять») считается завершённой только когда распознано и само число
+            is VoiceCommand.SetValue -> true
             else -> false
         }
     }
